@@ -2,6 +2,10 @@
 
 Focus opens from its icon in the Omarchy top bar. It keeps the desktop OLED dashboard and opens over the current workspace. Escape or clicking outside dismisses the panel while timers, protection, and enabled tracking continue in the background.
 
+![Focus Today over a fictional draft editor](screenshots/today.png)
+
+[Settings](screenshots/settings.png) · [Store](screenshots/store.png)
+
 ## Install
 
 Build on Omarchy with `base-devel`, `cargo`, `npm`, `qt6-base`, `wayland-protocols`, `gtk-layer-shell`, and `webkit2gtk-4.1` installed.
