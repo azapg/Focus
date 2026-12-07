@@ -12,7 +12,7 @@ Build on Omarchy with `base-devel`, `cargo`, `npm`, `qt6-base`, `wayland-protoco
 
 ```sh
 omarchy/bin/package
-sudo pacman -U build/omarchy/focus-omarchy-0.1.0-3-$(uname -m).pkg.tar.zst
+sudo pacman -U build/omarchy/focus-omarchy-0.1.0-4-$(uname -m).pkg.tar.zst
 focus-setup
 ```
 

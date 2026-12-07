@@ -1,6 +1,6 @@
 pkgname=focus-omarchy
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Focus dashboard and NextDNS controls for the Omarchy bar"
 arch=('x86_64' 'aarch64')
 url="https://github.com/azapg/Focus"

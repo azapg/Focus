@@ -3,6 +3,7 @@ import { mountHabits } from "./habits.js";
 
 const T = window.__TAURI__;
 const omarchy = window.__FOCUS_OMARCHY__ === true;
+if (omarchy) document.documentElement.setAttribute('data-omarchy', '');
 const invoke = (c, a) => T.core.invoke(c, a);
 const w = document.querySelector('.w'), inp = w.querySelector('.reason input'), drain = w.querySelector('.drain'),
       count = w.querySelector('.count'), goBtn = w.querySelector('.go'), chips = [...w.querySelectorAll('.chips .btn')];
