@@ -50,6 +50,8 @@ fn main() {
             .unwrap_or_default();
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
         std::fs::write(out.join("peek-worker.exe"), bytes).expect("bundle the Focus Peek worker");
+    }
+    if matches!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("windows" | "linux")) {
         tauri_build::build();
     }
 }

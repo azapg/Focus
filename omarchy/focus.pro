@@ -1,13 +1,10 @@
-QT += gui qml quick quickcontrols2 network
-CONFIG += c++17
-TARGET = focus
+QT = core network dbus
+CONFIG += c++17 link_pkgconfig
+TARGET = focus-session
 TEMPLATE = app
-
-CONFIG += link_pkgconfig
 PKGCONFIG += wayland-client
-HEADERS += src/focus.h src/session.h
-SOURCES += src/main.cpp src/focus.cpp src/session.cpp
-RESOURCES += src/resources.qrc
+HEADERS += src/session.h
+SOURCES += src/session-main.cpp src/session.cpp
 
 PROTOCOLS = $$PWD/protocols/hyprland-lock-notify-v1.xml \
             /usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml
@@ -26,11 +23,3 @@ INCLUDEPATH += $$OUT_PWD
 session_dependencies.depends = hyprland-lock-notify-v1-client.h ext-idle-notify-v1-client.h
 session_dependencies.target = session.o
 QMAKE_EXTRA_TARGETS += session_dependencies
-
-contains(CONFIG, focus_tests) {
-    QT += testlib
-    TARGET = focus-tests
-    SOURCES -= src/main.cpp
-    SOURCES += tests/focus_tests.cpp
-    INCLUDEPATH += src
-}

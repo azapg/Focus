@@ -4,7 +4,7 @@ use std::{fs, io, path::Path};
 const MANIFEST: &[u8] = include_bytes!("../../extension/manifest.json");
 #[cfg(windows)]
 pub const BUNDLED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/peek-worker.exe"));
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const HOST_NAME: &str = "org.nightingalelab.focusdns";
 // Install dependencies before the scripts that load them, and the manifest last.
 const FILES: &[(&str, &[u8])] = &[
@@ -101,6 +101,30 @@ pub fn prepare_chrome(dir: &Path) -> io::Result<std::path::PathBuf> {
     Ok(extension)
 }
 
+#[cfg(target_os = "linux")]
+pub fn prepare_chrome(dir: &Path) -> io::Result<std::path::PathBuf> {
+    let host = "/usr/lib/focus/focus-browser-host";
+    if !Path::new(host).is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "Install the Focus package to use browser activity."));
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
+        .ok_or_else(|| io::Error::other("The desktop configuration folder is unavailable."))?;
+    let extension = dir.join("browser-bridge/extension");
+    write_extension(&extension)?;
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "name": HOST_NAME, "description": "Focus local browser activity bridge",
+        "path": host, "type": "stdio", "allowed_origins": [focus_browser_host::ORIGIN],
+    }))?;
+    for browser in ["google-chrome", "chromium"] {
+        let parent = config.join(browser).join("NativeMessagingHosts");
+        fs::create_dir_all(&parent)?;
+        focus_browser_host::atomic_write(&parent.join(format!("{HOST_NAME}.json")), &manifest)?;
+    }
+    Ok(extension)
+}
+
 #[derive(Clone, Copy)]
 pub struct BrowserSession {
     pub browser_pid: u32,
@@ -181,7 +205,10 @@ fn process_alive(pid: u32) -> bool {
 
 #[cfg(not(windows))]
 fn process_alive(pid: u32) -> bool {
-    pid == std::process::id()
+    #[cfg(target_os = "linux")]
+    return pid != 0 && Path::new(&format!("/proc/{pid}")).is_dir();
+    #[cfg(not(target_os = "linux"))]
+    return pid == std::process::id();
 }
 
 #[cfg(test)]

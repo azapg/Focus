@@ -34,10 +34,10 @@ sleep() {
 }
 exec 9>"$state/lock"
 
-start_pause 1
+start_pause 1 012abc
 test "$(cat "$lease")" == 'sample-boot 160 paused'
 grep -qx 'nextdns deactivate' "$sandbox/calls"
-if ( start_pause 1 ); then
+if ( start_pause 1 012abc ); then
     printf '%s\n' 'An overlapping pause was accepted.' >&2
     exit 1
 fi
@@ -49,25 +49,30 @@ test "$clock" -ge 160
 test ! -e "$lease"
 test "$(grep -c 'nextdns activate' "$sandbox/calls")" -eq 2
 
-start_pause 5
+if ( start_pause 5 abcdef ); then
+    printf '%s\n' 'A pause was accepted for a different profile.' >&2
+    exit 1
+fi
+start_pause 60 012abc
+test "$(cat "$lease")" == "sample-boot $((clock + 3600)) paused"
 restore
 test ! -e "$lease"
 
-start_pause 10
+start_pause 10 012abc
 boot=other-boot
 clock=2
 recover_when_due
 test ! -e "$lease"
 
 touch "$sandbox/pause-fails"
-if ( start_pause 1 ); then
+if ( start_pause 1 012abc ); then
     printf '%s\n' 'A failed resolver switch reported success.' >&2
     exit 1
 fi
 test ! -e "$lease"
 
 touch "$sandbox/service-fails"
-if ( start_pause 1 ); then
+if ( start_pause 1 012abc ); then
     printf '%s\n' 'A pause started without a verifier.' >&2
     exit 1
 fi

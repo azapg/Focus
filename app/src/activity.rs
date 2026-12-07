@@ -16,11 +16,20 @@ use std::{
 };
 
 const TICK_MS: u64 = 1_000;
+#[cfg(windows)]
 const IDLE_MS: u64 = 2 * 60_000;
 /// Watching a video means no input for a long time; don't call that "away" too early.
+#[cfg(windows)]
 const VIDEO_IDLE_MS: u64 = 30 * 60_000;
+#[cfg(windows)]
 const VIDEO: [&str; 6] = ["YouTube", "Netflix", "Twitch", "Prime Video", "Disney+", "VLC"];
-const BROWSERS: [&str; 9] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "thorium"];
+const BROWSERS: [&str; 10] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "thorium", "chromium"];
+
+#[cfg(target_os = "linux")]
+#[path = "activity/linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::panel_open;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Span {
@@ -88,13 +97,13 @@ impl Coverage {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Default)]
 struct SleepCoverage {
     suspended: Option<(u64, u64)>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl SleepCoverage {
     fn transition(&mut self, sleeping: bool, wall_ms: u64, tick_ms: u64) -> Option<(u64, u64)> {
         if sleeping {
@@ -269,12 +278,27 @@ impl Tracker {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    fn record_sleep(&self, sleep: &mut SleepCoverage, sleeping: bool, wall: u64, ticks: u64) {
+        if sleeping {
+            self.record_coverage(wall, true);
+        }
+        if let Some((start, end)) = sleep.transition(sleeping, wall, ticks) {
+            let _ = OpenOptions::new().create(true).append(true)
+                .open(self.dir.join("suspend.coverage.jsonl"))
+                .and_then(|mut file| writeln!(file, "[{start},{end}]"));
+            self.record_coverage(end, true);
+        }
+    }
+
     pub fn run(&self, now_ms: fn() -> u64, mut observe: impl FnMut(u64, Option<Span>, Option<Span>, Option<u64>)) {
         let live = self.data_dir.join("browser");
         let _ = fs::create_dir_all(&live);
         let mut resources = telemetry::Sampler::new(&self.data_dir, telemetry::Component::Desktop);
         #[cfg(windows)]
         let (mut subscribed, mut subscription, mut sleep) = (false, None, SleepCoverage::default());
+        #[cfg(target_os = "linux")]
+        let mut session = linux::Session::new();
         loop {
             thread::sleep(Duration::from_millis(TICK_MS));
             telemetry::ACTIVITY_TICK.count(1);
@@ -293,22 +317,17 @@ impl Tracker {
                 }
                 if let Some(subscription) = &subscription {
                     for (sleeping, wall, ticks) in subscription.reports.try_iter() {
-                        if sleeping {
-                            self.record_coverage(wall, true);
-                        }
-                        if let Some((start, end)) = sleep.transition(sleeping, wall, ticks) {
-                            let _ = OpenOptions::new().create(true).append(true)
-                                .open(self.dir.join("suspend.coverage.jsonl"))
-                                .and_then(|mut file| writeln!(file, "[{start},{end}]"));
-                            self.record_coverage(end, true);
-                        }
+                        self.record_sleep(&mut sleep, sleeping, wall, ticks);
                     }
                 }
             } else if let Some(subscription) = &subscription {
                 subscription.reports.try_iter().for_each(drop);
                 sleep = SleepCoverage::default();
             }
+            #[cfg(not(target_os = "linux"))]
             let (sample, idle_ms, verified) = sample(now, &self.data_dir);
+            #[cfg(target_os = "linux")]
+            let (sample, idle_ms, verified) = session.sample(now, self);
             if self.coverage_enabled.load(std::sync::atomic::Ordering::Relaxed) {
                 self.record_coverage(now, verified);
             }
@@ -416,7 +435,7 @@ fn enrich(app: String, fallback: String, snapshot: Option<focus_browser_host::Sn
 }
 fn url_host(raw: &str) -> Option<String> { focus_browser_host::url_host(raw) }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn sample(_now: u64, _data_dir: &Path) -> (Sample, Option<u64>, bool) { (Sample::Away(None), None, false) }
 
 #[cfg(windows)]
@@ -446,6 +465,7 @@ pub fn classify(exe: &str, title: &str) -> (String, String) {
     let app = match lower.as_str() {
         "code" => "VS Code",
         "chrome" => "Chrome",
+        "chromium" => "Chromium",
         "msedge" => "Edge",
         "firefox" => "Firefox",
         "brave" => "Brave",

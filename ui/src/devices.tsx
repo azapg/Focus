@@ -851,13 +851,15 @@ function LocalDnsCard() {
       .catch((e) => patch({ error: String(e) }));
   }, [s.busy]);
 
-  function updateLocalDns(v: { paused_until: number; scoped_until: number | null; dns_configured?: boolean }) {
+  function updateLocalDns(v: { paused_until: number; scoped_until: number | null; dns_configured?: boolean; dns_health?: string }) {
     setConfigured(v.dns_configured !== false);
     patch({ localPausedUntil: v.paused_until });
     setLocalStatus(v.dns_configured === false ? "NextDNS setup required · See the Focus installation guide"
       : v.paused_until > Date.now() ? "Paused"
       : v.paused_until ? "Restoring"
       : v.scoped_until != null ? v.scoped_until > Date.now() ? "Scoped access · DNS on" : "Restoring scoped access"
+      : v.dns_health === "off" ? "NextDNS protection is off"
+      : v.dns_health === "unverified" ? "Could not verify NextDNS"
       : "On");
   }
 
@@ -874,8 +876,8 @@ function LocalDnsCard() {
         <div className="t3-row">
           <div className="t3-row-text">
             <div className="t3-row-title">DNS protection</div>
-            <div className="t3-row-desc" id="localDnsStatus">
-              {localStatus === "On" ? "Protected · Windows DNS active" : localStatus}
+            <div className={localStatus === "NextDNS protection is off" ? "t3-row-desc text-destructive" : "t3-row-desc"} id="localDnsStatus">
+              {localStatus === "On" ? (isOmarchy() ? "NextDNS active" : "Protected · Windows DNS active") : localStatus}
             </div>
           </div>
           {configured && <div className="t3-btn-group">
@@ -951,9 +953,51 @@ function LaptopTab() {
       <PauseJudgeSettings invoke={call} />
       <div>
         <div className="t3-h">Tracking</div>
+        {isOmarchy() && <OmarchyTrackingCard />}
         <BrowserTrackingCard />
       </div>
     </>
+  );
+}
+
+function isOmarchy() {
+  return (window as Window & { __FOCUS_OMARCHY__?: boolean }).__FOCUS_OMARCHY__ === true;
+}
+
+function OmarchyTrackingCard() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    call("tracking_enabled").then(setEnabled).catch((failure) => setError(String(failure)));
+  }, []);
+
+  async function update() {
+    setBusy(true);
+    setError("");
+    try {
+      setEnabled(await call("set_tracking", { enabled: !enabled }));
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="t3-card">
+      <div className="t3-row">
+        <div className="t3-row-text">
+          <div className="t3-row-title">Screen time</div>
+          <div className="t3-row-desc">Track foreground apps on this laptop.</div>
+        </div>
+        <button type="button" className="t3-btn" aria-pressed={enabled ?? false}
+          disabled={busy || enabled === null} onClick={update}>
+          {enabled ? "Stop tracking" : "Track screen time"}
+        </button>
+      </div>
+      {error && <div className="t3-row" role="alert">{error}</div>}
+    </div>
   );
 }
 
@@ -995,7 +1039,7 @@ function BrowserTrackingCard() {
       <div className="t3-row">
         <div className="t3-row-text">
           <div className="t3-row-title">Browser URL tracking</div>
-          <div className="t3-row-desc">Track active tabs in Chrome and Edge.</div>
+          <div className="t3-row-desc">{isOmarchy() ? "Track active tabs in Chrome and Chromium." : "Track active tabs in Chrome and Edge."}</div>
         </div>
         <button type="button" className="t3-btn" disabled={busy} onClick={setup}>
           {busy ? "Preparing…" : "Set up Chrome"}
@@ -1720,6 +1764,22 @@ function UpdatesTab() {
   const [tokenInput, setTokenInput] = useState("");
   const [showTokenForm, setShowTokenForm] = useState(false);
 
+  if (isOmarchy()) {
+    return (
+      <div>
+        <div className="t3-h">Updates</div>
+        <div className="t3-card">
+          <div className="t3-row">
+            <div className="t3-row-text">
+              <div className="t3-row-title">Managed by the Arch package</div>
+              {u && <div className="t3-row-desc">Build {u.current_build_id}</div>}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!u) {
     return (
       <div>
@@ -1954,7 +2014,7 @@ function SettingsPage() {
     { tab: "protection", sec: "Protection", title: "Phone & laptop max pause", desc: "Longest pause chip on laptop and phone.", kw: "max pause duration phone laptop" },
     { tab: "habits", sec: "Habits", title: "Daily credit cap", desc: "", kw: "routine streak reward" },
     { tab: "categories", sec: "Categories", title: "Sorted automatically", desc: "Apps and sites are sorted automatically.", kw: "categories sort automatic not sure" },
-    { tab: "laptop", sec: "Laptop", title: "This PC DNS & browser tracking", desc: "Windows DNS status, pause controls, Chrome & Edge extension.", kw: "laptop windows dns chrome edge extension setup install reinstall" },
+    { tab: "laptop", sec: "Laptop", title: "This PC DNS & browser tracking", desc: isOmarchy() ? "NextDNS status, pause controls, and browser tracking." : "Windows DNS status, pause controls, Chrome & Edge extension.", kw: "laptop dns chrome extension setup install reinstall" },
     ...s.devices.map((d) => ({
       tab: `device:${d.id}`,
       sec: d.name,
@@ -1963,7 +2023,7 @@ function SettingsPage() {
       kw: `${d.name.toLowerCase()} dns profile pause rules tv phone`,
     })),
     { tab: "connect", sec: "Devices", title: "Connect a nearby device", desc: "Pair an Android phone or Google TV on this Wi-Fi.", kw: "pair connect nearby phone tv wifi" },
-    { tab: "updates", sec: "System", title: "Nightly updates", desc: "Auto-check, release notes, GitHub token.", kw: "update nightly build github token" },
+    { tab: "updates", sec: "System", title: isOmarchy() ? "Package updates" : "Nightly updates", desc: isOmarchy() ? "Installed version and build." : "Auto-check, release notes, GitHub token.", kw: "update nightly build github token" },
     { tab: "about", sec: "System", title: "About Focus", desc: "Local-first storage and ratchet rule.", kw: "about local privacy ratchet" },
   ];
   const matches = q

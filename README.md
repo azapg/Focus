@@ -4,7 +4,7 @@
 
 My personal guardrail system for focusing on what matters.
 
-**Omarchy:** [Focus for Omarchy](omarchy/README.md) opens as a Hyprland tile with intentions, screen time and timed NextDNS pauses.
+**Omarchy:** [Focus for Omarchy](omarchy/README.md) opens the desktop dashboard from the top bar over your workspace.
 
 **Android Phone:** [Focus for Android](android/README.md) tracks phone apps and per-site mobile browsing via Accessibility, guards your configured Private DNS against Settings toggles, syncs with Focus TV and Windows over Wi-Fi, offers hold-to-pause with rising friction, and ships four home screen widgets.
 

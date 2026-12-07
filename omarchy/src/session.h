@@ -4,6 +4,7 @@
 
 class QLocalSocket;
 class QSocketNotifier;
+class QJsonObject;
 struct wl_display;
 struct wl_registry;
 struct wl_seat;
@@ -23,9 +24,13 @@ public:
     void sample();
 
 signals:
-    void appSampled(const QString &appClass);
+    void windowSampled(const QJsonObject &window);
     void availabilityChanged();
     void presenceChanged();
+    void sleepChanged(bool sleeping);
+
+private slots:
+    void reportSleep(bool sleeping);
 
 private:
     void dispatch();

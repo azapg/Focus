@@ -41,7 +41,7 @@ restore() {
     sync -f "$state"
 }
 
-check_protection() {
+check_configuration() {
     local config
     systemctl is-active --quiet nextdns.service || fail "The NextDNS host service is inactive."
     config=$(nextdns config list) || fail "NextDNS configuration is unavailable."
@@ -49,9 +49,13 @@ check_protection() {
         fail "NextDNS must already be activated."
     grep -qEx 'setup-router[[:space:]]+true' <<< "$config" &&
         fail "Focus supports only the local host configuration."
-    [[ $(grep -Ec '^profile[[:space:]]+' <<< "$config") == 1 ]] &&
-        grep -qEx 'profile[[:space:]]+[0-9a-fA-F]{6}' <<< "$config" ||
+    [[ $(grep -Ec '^(profile|config)[[:space:]]+' <<< "$config") == 1 ]] &&
+        grep -qiEx "(profile|config)[[:space:]]+$1" <<< "$config" ||
         fail "Configure one standard NextDNS profile on this host."
+}
+
+check_protection() {
+    check_configuration "$1"
     curl -q --fail --silent --show-error --max-time 8 --noproxy '*' https://test.nextdns.io/ |
         jq -e '.status == "ok" and (.protocol | ascii_upcase) == "DOH" and ((.profile // "") | length) > 0' >/dev/null ||
         fail "The host is not verified to be using an encrypted NextDNS profile."
@@ -59,7 +63,7 @@ check_protection() {
 
 start_pause() {
     [[ ! -e $lease ]] || fail "A DNS lease is already active."
-    check_protection
+    check_protection "$2"
     systemctl enable --now "$recovery" >/dev/null
     systemctl is-active --quiet "$recovery" || fail "DNS recovery is unavailable."
     # The recovery unit can take the lock only after the resolver change finishes.
@@ -96,10 +100,14 @@ main() {
     [[ $EUID == 0 ]] || fail "Administrator privileges are required."
     case "${1:-}" in
         pause)
-            [[ $# == 2 && $2 =~ ^(1|5|10|30)$ ]] || fail "Choose a supported pause duration."
+            [[ $# == 3 && $2 =~ ^([1-9]|[1-5][0-9]|60)$ && $3 =~ ^[0-9a-fA-F]{6}$ ]] ||
+                fail "Choose a supported pause duration and configured NextDNS profile."
             ;;
         resume|recover)
             [[ $# == 1 ]] || fail "Unexpected arguments."
+            ;;
+        enable)
+            [[ $# == 2 && $2 =~ ^[0-9a-fA-F]{6}$ ]] || fail "A valid NextDNS profile is required."
             ;;
         *) fail "Unknown DNS lease action." ;;
     esac
@@ -113,8 +121,16 @@ main() {
     fi
     flock -x 9
     case "$1" in
-        pause) start_pause "$2" ;;
+        pause) start_pause "$2" "$3" ;;
         resume) restore || fail "Could not reactivate NextDNS. Recovery will retry." ;;
+        enable)
+            check_configuration "$2"
+            if [[ -e $lease ]]; then
+                restore || fail "Could not reactivate NextDNS. Recovery will retry."
+            else
+                nextdns activate || fail "Could not activate NextDNS."
+            fi
+            ;;
     esac
 }
 

@@ -3,7 +3,7 @@ use focus_telemetry as telemetry;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
     thread,
     time::Duration,
 };
@@ -145,8 +145,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("caller rejected".into());
     }
     let (pid, exe) = parent_browser().ok_or("browser parent not found")?;
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
+    #[cfg(not(target_os = "linux"))]
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
         .join("FocusDNS");
+    #[cfg(target_os = "linux")]
+    let dir = focus_browser_host::linux_data_home().join("FocusDNS");
     let live = dir.join("browser/live");
     fs::create_dir_all(&live)?;
     let path = live.join(format!("{}.json", std::process::id()));

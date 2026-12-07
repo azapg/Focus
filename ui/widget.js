@@ -2,6 +2,7 @@ import { createIntentionsDock } from "./features/intentions/dock.js";
 import { mountHabits } from "./habits.js";
 
 const T = window.__TAURI__;
+const omarchy = window.__FOCUS_OMARCHY__ === true;
 const invoke = (c, a) => T.core.invoke(c, a);
 const w = document.querySelector('.w'), inp = w.querySelector('.reason input'), drain = w.querySelector('.drain'),
       count = w.querySelector('.count'), goBtn = w.querySelector('.go'), chips = [...w.querySelectorAll('.chips .btn')];
@@ -34,7 +35,7 @@ let ratingBusy = false, answeredPrompt;
 let view = { paused_at: 0, paused_until: 0 }, inside = false, leaveT, busy = false;
 const panel = document.getElementById('panel');
 const judgeSheet = document.getElementById('dockPauseJudge');
-panel.style.setProperty('--maxh', `${Math.min(innerHeight, screen.availHeight) - 66}px`);
+if (!omarchy) panel.style.setProperty('--maxh', `${Math.min(innerHeight, screen.availHeight) - 66}px`);
 let earnedCredit = 0;
 let habitDue = 0, habitOverdue = 0, liveFocusState = null, activeDeepFocus = false;
 const habitOverlays = ["habitQuick", "habitEditor", "habitFloat"].map((id) => document.getElementById(id));
@@ -448,6 +449,7 @@ w.addEventListener('click', (event) => {
   if (peekOpen() && event.target.closest('button')) DevicePanel.closePauseJudge(false);
 }, { capture: true });
 document.addEventListener('pointerdown', (event) => {
+  if (omarchy && event.target === document.body) invoke('return_focus').catch(() => {});
   if (peekOpen() && !w.contains(event.target) && !judgeSheet.contains(event.target)) {
     DevicePanel.closePauseJudge();
   }
@@ -478,6 +480,8 @@ document.addEventListener('keydown', (event) => {
     }
     closePanel();
     invoke('return_focus');
+  } else if (omarchy && habitOverlays.every((overlay) => overlay.hidden)) {
+    invoke('return_focus');
   }
 });
 w.querySelector('.lockb').onclick = () => { log('lock clicked'); closePanel(); setState('idle'); invoke('lock'); };
@@ -501,6 +505,18 @@ T.event.listen('peek-open-pause', () => {
   setState('hover');
   refreshToday().catch(() => {});
 });
+if (omarchy) {
+  w.querySelector('.lockb').title = 'Lock laptop';
+  T.event.listen('omarchy-panel', ({ payload: visible }) => {
+    inside = visible;
+    if (visible) {
+      openPanel();
+    } else {
+      DevicePanel.closePauseJudge(false);
+      closePanel();
+    }
+  });
+}
 T.event.listen('cursor-in', () => {
   inside = true; clearTimeout(leaveT); refreshToday();
   invoke('intention_state').then((next) => intentions.apply(next)).catch(() => {});
@@ -679,4 +695,8 @@ invoke('updater_status').then((u) => { if (u) { syncUpdatePill(u); DevicePanel.r
 invoke('laptop_incoming_approval').then((p) => { if (p) DevicePanel.receiveIncomingPairing(p); }).catch(() => {});
 refreshToday();
 // `--panel` / `--panel week` opens the stats right away (handy for checking it).
-invoke('startup_panel').then((r) => { if (r) openPanel(r); });
+invoke('startup_panel').then((r) => {
+  if (!r) return;
+  if (omarchy) inside = true;
+  openPanel(r);
+});

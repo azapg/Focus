@@ -5,6 +5,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDBusConnection>
 #include <QLocalSocket>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -40,6 +41,8 @@ Session::Session(QObject *parent) : QObject(parent)
         return;
     notifier = new QSocketNotifier(wl_display_get_fd(display), QSocketNotifier::Read, this);
     connect(notifier, &QSocketNotifier::activated, this, &Session::dispatch);
+    QDBusConnection::systemBus().connect("org.freedesktop.login1", "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager", "PrepareForSleep", this, SLOT(reportSleep(bool)));
 }
 
 Session::~Session()
@@ -72,21 +75,21 @@ void Session::sample()
 
     request = new QLocalSocket(this);
     auto *socket = request;
-    auto finish = [this, socket](const QString &appClass) {
+    auto finish = [this, socket](const QJsonObject &window) {
         if (request != socket)
             return;
         request = nullptr;
         socket->disconnect(this);
         socket->abort();
         socket->deleteLater();
-        emit appSampled(available() && !away() ? appClass : QString());
+        const auto safe = available() && !away() ? window : QJsonObject{};
+        emit windowSampled(safe);
     };
 
     connect(socket, &QLocalSocket::connected, socket, [socket] { socket->write("j/activewindow"); });
     connect(socket, &QLocalSocket::disconnected, this, [socket, finish] {
         const auto data = QJsonDocument::fromJson(socket->readAll()).object();
-        // Hyprland's reply includes a title. Save only the application class.
-        finish(data.value("class").toString().left(128));
+        finish(data);
     });
     connect(socket, &QLocalSocket::errorOccurred, this, [finish](QLocalSocket::LocalSocketError error) {
         if (error != QLocalSocket::PeerClosedError)
@@ -103,6 +106,8 @@ void Session::dispatch()
     notifier->setEnabled(false);
     emit availabilityChanged();
 }
+
+void Session::reportSleep(bool sleeping) { emit sleepChanged(sleeping); }
 
 void Session::global(void *data, wl_registry *registry, unsigned name, const char *interface, unsigned version)
 {

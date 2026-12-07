@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Focus
-Comment=Set intentions and manage focus on this PC
-Comment[es]=Define tus intenciones y gestiona tu concentración en este equipo
-Exec=focus
-Icon=focus
-Terminal=false
-Categories=Utility;

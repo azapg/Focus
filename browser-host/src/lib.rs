@@ -479,9 +479,34 @@ impl NextDnsConfig {
             && !config.servers.iter().any(|ip| matches!(ip, std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some())))
             .then_some(config)
     }
+
+    #[cfg(target_os = "linux")]
+    pub fn host_linux() -> Option<Self> {
+        let config = std::fs::read_to_string("/etc/nextdns.conf").ok()?;
+        let mut profiles = config.lines().filter_map(|line| {
+            let (key, value) = line.split_once(char::is_whitespace)?;
+            matches!(key, "profile" | "config").then_some(value.trim())
+        });
+        let profile = normalize_nextdns_profile(profiles.next()?)?;
+        if profiles.next().is_some() {
+            return None;
+        }
+        Some(Self { profile, legacy_confirmed: false, servers: Vec::new() })
+    }
 }
 
 pub fn configured_nextdns_profile(dir: &std::path::Path, saved: &str) -> Option<String> {
     let profile = normalize_nextdns_profile(saved)?;
-    NextDnsConfig::read(dir).filter(|config| config.profile == profile).map(|config| config.profile)
+    #[cfg(target_os = "linux")]
+    let config = NextDnsConfig::host_linux().or_else(|| NextDnsConfig::read(dir));
+    #[cfg(not(target_os = "linux"))]
+    let config = NextDnsConfig::read(dir);
+    config.filter(|config| config.profile == profile).map(|config| config.profile)
+}
+
+#[cfg(target_os = "linux")]
+pub fn linux_data_home() -> std::path::PathBuf {
+    let absolute = |key| std::env::var_os(key).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share")))
+        .expect("Focus requires a desktop home directory")
 }

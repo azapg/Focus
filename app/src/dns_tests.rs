@@ -22,7 +22,11 @@ impl Fixture {
             history_write: Mutex::new(()),
             event_sequence: Mutex::new(None),
             hit: Mutex::new([0.0; 4]), dns_lock: Mutex::new(()),
-            dns_sequence: AtomicU64::new(1), prev_fg: Mutex::new(0),
+            dns_sequence: AtomicU64::new(1),
+            #[cfg(target_os = "linux")]
+            dns_health: std::sync::atomic::AtomicU8::new(0),
+            #[cfg(windows)]
+            prev_fg: Mutex::new(0),
             dns_override: Box::new(move |mode| {
                 recorded.lock().unwrap().push(mode.to_string());
                 fake(mode)
