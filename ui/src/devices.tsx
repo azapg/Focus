@@ -97,6 +97,7 @@ let state = {
   updatePopover: false,
   incomingPairing: null as IncomingApproval | null,
   localPausedUntil: 0,
+  localDnsReady: null as boolean | null,
   judgeEnabled: false,
 };
 const listeners = new Set<() => void>();
@@ -853,7 +854,8 @@ function LocalDnsCard() {
 
   function updateLocalDns(v: { paused_until: number; scoped_until: number | null; dns_configured?: boolean; dns_health?: string }) {
     setConfigured(v.dns_configured !== false);
-    patch({ localPausedUntil: v.paused_until });
+    patch({ localPausedUntil: v.paused_until,
+      localDnsReady: v.dns_configured !== false && (!v.dns_health || v.dns_health === "on") });
     setLocalStatus(v.dns_configured === false ? "NextDNS setup required · See the Focus installation guide"
       : v.paused_until > Date.now() ? "Paused"
       : v.paused_until ? "Restoring"
@@ -2066,7 +2068,7 @@ function SettingsPage() {
     </button>
   );
 
-  const laptopState = s.localPausedUntil > Date.now() ? "Paused" : "Protected";
+  const laptopState = s.localPausedUntil > Date.now() ? "Paused" : s.localDnsReady ? "Protected" : undefined;
 
   return (
     <div id="settingsPage" className="t3-set" hidden={!s.settings}>
