@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+FOCUS_BUILD_DIR="$root/build/omarchy/tests" "$root/omarchy/bin/build" focus_tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 \
+    "$root/build/omarchy/tests/focus-tests" "$@"
+bash "$root/omarchy/tests/dns-lease.test.sh"

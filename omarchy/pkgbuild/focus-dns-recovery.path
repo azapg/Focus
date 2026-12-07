@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for a Focus DNS pause
+
+[Path]
+PathExists=/var/lib/focus-dns/lease
+
+[Install]
+WantedBy=multi-user.target

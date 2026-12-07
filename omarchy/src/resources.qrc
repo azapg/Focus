@@ -1,0 +1,11 @@
+<RCC>
+  <qresource prefix="/">
+    <file>Main.qml</file>
+    <file>ActionButton.qml</file>
+    <file>Intention.qml</file>
+    <file>Protection.qml</file>
+    <file>Activity.qml</file>
+    <file alias="icon.svg">../../assets/icon.svg</file>
+    <file alias="Geist.woff2">../../ui/fonts/geist-latin.woff2</file>
+  </qresource>
+</RCC>

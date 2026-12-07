@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+out=${FOCUS_BUILD_DIR:-"$root/build/omarchy"}
+mkdir -p "$out"
+cd "$out"
+qmake6 "$root/omarchy/focus.pro" ${1:+"CONFIG+=$1"}
+make -j "${JOBS:-$(nproc)}"

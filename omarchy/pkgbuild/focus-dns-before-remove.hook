@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Remove
+Type = Package
+Target = focus-omarchy
+
+[Action]
+Description = Restore NextDNS before removing Focus
+When = PreTransaction
+Exec = /usr/lib/focus/dns-lease resume
+AbortOnFail

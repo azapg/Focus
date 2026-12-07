@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore NextDNS after a Focus pause
+After=nextdns.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/focus/dns-lease recover
+Restart=on-failure
+RestartSec=3s
