@@ -1041,13 +1041,23 @@ fn flush_cache(core: &Core) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn flush_cache(core: &Core) -> Result<(), String> {
     if core.dry {
-        Ok(())
-    } else {
-        Err("DNS cache flush requires Windows".into())
+        return Ok(());
     }
+    // NextDNS invalidates its cache when the profile changes. Flush the
+    // system stub too on hosts that use systemd-resolved.
+    let resolved = std::process::Command::new("/usr/bin/systemctl")
+        .args(["is-active", "--quiet", "systemd-resolved"]).status();
+    if resolved.is_ok_and(|status| status.success()) {
+        let flushed = std::process::Command::new("/usr/bin/resolvectl")
+            .arg("flush-caches").status().map_err(|error| error.to_string())?;
+        if !flushed.success() {
+            return Err("Could not flush the desktop DNS cache".into());
+        }
+    }
+    Ok(())
 }
 
 fn commit_state(core: &Core, saved: &mut Saved, mut new: Saved) -> Result<(), String> {

@@ -1,0 +1,33 @@
+pkgname=focus-omarchy
+pkgver=0.1.0
+pkgrel=4
+pkgdesc="Focus dashboard and NextDNS controls for the Omarchy bar"
+arch=('x86_64' 'aarch64')
+url="https://github.com/azapg/Focus"
+depends=('qt6-base' 'wayland' 'gtk3' 'gtk-layer-shell' 'webkit2gtk-4.1' 'systemd' 'polkit' 'libsecret' 'libnotify' 'curl' 'jq')
+makedepends=('cargo' 'npm' 'wayland-protocols')
+optdepends=('nextdns: use timed pauses with an activated NextDNS host service')
+# Cargo sets Rust LTO. Keep GCC LTO out of ring's C objects for rust-lld.
+options=('!lto')
+_repo="$(cd "$startdir/../.." && pwd)"
+
+build() {
+    FOCUS_BUILD_DIR="$srcdir/build" "$_repo/omarchy/bin/build"
+}
+
+package() {
+    install -Dm755 "$srcdir/build/focus" "$pkgdir/usr/bin/focus"
+    install -Dm755 "$startdir/focus-setup" "$pkgdir/usr/bin/focus-setup"
+    install -Dm755 "$srcdir/build/focus-browser-host" "$pkgdir/usr/lib/focus/focus-browser-host"
+    install -Dm755 "$srcdir/build/session/focus-session" "$pkgdir/usr/lib/focus/focus-session"
+    install -Dm755 "$startdir/dns-lease" "$pkgdir/usr/lib/focus/dns-lease"
+    install -Dm644 "$startdir/focus-dns-before-remove.hook" "$pkgdir/usr/share/libalpm/hooks/focus-dns-before-remove.hook"
+    install -Dm644 "$startdir/focus-dns-recovery.path" "$pkgdir/usr/lib/systemd/system/focus-dns-recovery.path"
+    install -Dm644 "$startdir/focus-dns-recovery.service" "$pkgdir/usr/lib/systemd/system/focus-dns-recovery.service"
+    install -Dm644 "$startdir/org.nightingalelab.focus.policy" "$pkgdir/usr/share/polkit-1/actions/org.nightingalelab.focus.policy"
+    install -Dm644 "$_repo/omarchy/bar/manifest.json" "$pkgdir/usr/share/focus/bar/manifest.json"
+    install -Dm644 "$_repo/omarchy/bar/Focus.qml" "$pkgdir/usr/share/focus/bar/Focus.qml"
+    install -Dm644 "$_repo/assets/icon.svg" "$pkgdir/usr/share/focus/bar/icon.svg"
+    install -Dm644 "$_repo/omarchy/protocols/hyprland-lock-notify-v1.xml" \
+        "$pkgdir/usr/share/licenses/$pkgname/hyprland-lock-notify-v1.xml"
+}

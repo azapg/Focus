@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+out=${FOCUS_BUILD_DIR:-"$root/build/omarchy"}
+profile=${FOCUS_CARGO_PROFILE:-release}
+case "$profile" in
+    release) artifact=release ;;
+    dev) artifact=debug ;;
+    *) printf 'Invalid Focus build profile: %s\n' "$profile" >&2; exit 1 ;;
+esac
+mkdir -p "$out/session"
+cd "$out/session"
+qmake6 "$root/omarchy/focus.pro"
+make -j "${JOBS:-$(nproc)}"
+
+cd "$root"
+npm ci
+npm run build
+cargo build --locked --profile "$profile" --manifest-path app/Cargo.toml \
+    --target-dir "$root/app/target" --bin focus-dns
+cargo build --locked --profile "$profile" --manifest-path browser-host/Cargo.toml \
+    --target-dir "$root/browser-host/target"
+install -m755 "$root/app/target/$artifact/focus-dns" "$out/focus"
+install -m755 "$root/browser-host/target/$artifact/focus-browser-host" "$out/focus-browser-host"

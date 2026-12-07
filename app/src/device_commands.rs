@@ -1,10 +1,14 @@
-use crate::{activity::Tracker, pause_history::read_pauses, Core, LaptopPauseSnapshot, ALLOWED_MINUTES, NO_WINDOW};
+use crate::{activity::Tracker, pause_history::read_pauses, Core, LaptopPauseSnapshot, ALLOWED_MINUTES};
+#[cfg(windows)]
+use crate::NO_WINDOW;
 use focus_devices::{
     ApprovalView, DeviceManager, DeviceView, IncomingApprovalView, LaptopServer,
     NearbyDevice, Probe,
 };
 use serde_json::{json, Value};
-use std::{path::Path, process::Command, sync::Arc, thread, time::{Duration, Instant}};
+use std::{path::Path, sync::Arc, thread, time::{Duration, Instant}};
+#[cfg(windows)]
+use std::process::Command;
 use tauri::{AppHandle, Emitter, State};
 
 pub struct Devices(pub Result<DeviceManager, String>);
@@ -92,11 +96,11 @@ impl LaptopHost {
 }
 
 fn laptop_display_name() -> String {
-    let user = std::env::var("USERNAME").unwrap_or_default();
+    let user = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
     if !user.is_empty() && user.chars().count() < 50 {
         format!("{user}'s laptop")
     } else {
-        "Windows laptop".into()
+        if cfg!(windows) { "Windows laptop" } else { "Omarchy laptop" }.into()
     }
 }
 
@@ -184,6 +188,7 @@ fn ensure_lan_firewall_rule(port: u16, core: &Core) {
     }
 }
 
+#[cfg(windows)]
 fn active_network_category() -> &'static str {
     use windows::Win32::{
         NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2},
@@ -207,6 +212,9 @@ fn active_network_category() -> &'static str {
         _ => "unknown",
     }
 }
+
+#[cfg(target_os = "linux")]
+fn active_network_category() -> &'static str { "unknown" }
 
 fn handle_remote_laptop_command(
     app: &AppHandle, core: &Arc<Core>, tracker: &Arc<Tracker>, devices: &Arc<Devices>, input: Value,

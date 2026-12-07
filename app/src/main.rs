@@ -1,5 +1,5 @@
-#![cfg(windows)]
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg(any(windows, target_os = "linux"))]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 //! FocusDNS: a tiny always-on-top pill that keeps NextDNS on.
 //! Pauses expire automatically. The judge can grant scoped access while DNS stays on.
@@ -15,11 +15,17 @@ mod focus_state_runtime;
 mod judge;
 mod judge_context;
 mod nextdns;
+#[cfg_attr(target_os = "linux", path = "linux/overlay.rs")]
 mod overlay;
 mod pause_judge;
+#[cfg_attr(target_os = "linux", path = "linux/peek.rs")]
 mod peek_panel;
+#[cfg(windows)]
 mod resource_telemetry;
+#[cfg(windows)]
 mod updater;
+#[cfg(target_os = "linux")]
+mod linux;
 mod wallet_runtime;
 mod wallet;
 #[cfg(test)]
@@ -33,27 +39,33 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
-    process::Command,
     sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use std::process::Command;
 use activity::{Span, Tracker};
 use focus_dns::{activity, activity_rules, pause_history};
 use pause_history::{read_pauses, CheckIn, PauseRec, RATING_NOTE_LIMIT, RATING_WINDOW_MS};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 const DNS_SCRIPT: &str = include_str!("../../scripts/dns.ps1");
 const ALLOWED_MINUTES: [u64; 4] = [1, 5, 10, 30];
+#[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
 const APP_IDENTIFIER: &str = "org.nightingalelab.focusdns";
+#[cfg(windows)]
 const SHELL_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(windows)]
 const SHELL_WAIT_POLL: Duration = Duration::from_millis(250);
+#[cfg(windows)]
 const OVERLAY_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 
 /// PowerShell -EncodedCommand wants base64 of UTF-16LE.
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 fn encode_ps(script: &str) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
@@ -121,6 +133,8 @@ struct View {
     now: u64,
     dry_run: bool,
     dns_configured: bool,
+    #[cfg(target_os = "linux")]
+    dns_health: &'static str,
     scoped_until: Option<u64>,
     scoped_services: Vec<String>,
     rating_prompt: Option<RatingPrompt>,
@@ -157,9 +171,12 @@ struct Core {
     hit: Mutex<[f64; 4]>,
     dns_lock: Mutex<()>,
     dns_sequence: AtomicU64,
+    #[cfg(target_os = "linux")]
+    dns_health: std::sync::atomic::AtomicU8,
     #[cfg(test)]
     dns_override: Box<dyn Fn(&str) -> Result<String, String> + Send + Sync>,
     /// The window you were in before clicking a time button, so focus can go back to it.
+    #[cfg(windows)]
     prev_fg: Mutex<isize>,
 }
 
@@ -181,6 +198,9 @@ impl Core {
             event_sequence: Mutex::new(None),
             dns_lock: Mutex::new(()),
             dns_sequence: AtomicU64::new(1),
+            #[cfg(target_os = "linux")]
+            dns_health: std::sync::atomic::AtomicU8::new(u8::from(dry)),
+            #[cfg(windows)]
             prev_fg: Mutex::new(0),
             #[cfg(test)]
             dns_override: Box::new(|_| panic!("tests must supply a DNS fake")),
@@ -275,6 +295,10 @@ impl Core {
         View {
             paused_at: s.paused_at, paused_until: s.paused_until, now, dry_run: self.dry, scoped_until,
             dns_configured: self.dry || self.dns_profile().is_some(),
+            #[cfg(target_os = "linux")]
+            dns_health: match self.dns_health.load(Ordering::Relaxed) {
+                1 => "on", 2 => "off", _ => "unverified",
+            },
             scoped_services: s.scoped_pause.as_ref().map(|lease| lease.services.clone()).unwrap_or_default(),
             rating_prompt: s.rating_prompt.as_ref().filter(|p| now < p.expires_at).cloned(),
             free_time: s.free_time && s.paused_until > now,
@@ -297,15 +321,21 @@ impl Core {
         self.dns_profile().ok_or_else(|| "Set up NextDNS using the Focus installation guide".into())
     }
 
-    /// Runs scripts/dns.ps1 with the given mode and logs what it said.
     fn dns(&self, mode: &str) -> Result<String, String> {
+        self.dns_for(mode, None)
+    }
+
+    /// Serialize host resolver operations with probes and watchdog repair.
+    fn dns_for(&self, mode: &str, _minutes: Option<u64>) -> Result<String, String> {
         let queued = Instant::now();
         let _guard = self.dns_lock.lock().unwrap();
         let op = self.dns_sequence.fetch_add(1, Ordering::Relaxed);
         self.log(&format!("dns {mode}: start op={}-{op} queued_ms={}", std::process::id(), queued.elapsed().as_millis()));
         #[cfg(test)]
         return (self.dns_override)(mode);
-        #[cfg(not(test))]
+        #[cfg(all(target_os = "linux", not(test)))]
+        return linux::dns::run(self, mode, _minutes);
+        #[cfg(all(windows, not(test)))]
         {
             if self.dry {
                 thread::sleep(Duration::from_millis(300));
@@ -390,7 +420,14 @@ impl Core {
     /// Caller holds saved through the DNS operation and the state/history commit.
     fn enable_locked(&self, s: &mut Saved, why: &str) -> Result<(), String> {
         let requested_at = now_ms();
+        #[cfg(all(target_os = "linux", not(test)))]
+        self.dns(if why == "timer ended" || why == "startup" { "lease-ended" } else { "on" })?;
+        #[cfg(any(windows, test))]
         self.dns("on")?;
+        #[cfg(target_os = "linux")]
+        if why != "startup" {
+            self.dns_health.store(1, Ordering::Relaxed);
+        }
         let mut next = Saved {
             pause_ended_at: s.pause_ended_at,
             profile: s.profile.take(),
@@ -481,7 +518,7 @@ impl Core {
         if !self.dry { self.require_dns_profile()?; }
         let requested_at = now_ms();
         let pause_id = Some(self.next_event_sequence(requested_at)?);
-        self.dns("off").map_err(|e| {
+        self.dns_for("off", Some(minutes)).map_err(|e| {
             self.log(&format!("pause failed: {e}"));
             "Couldn't turn DNS off, see log".to_string()
         })?;
@@ -575,11 +612,14 @@ impl Core {
                 self.save(&s);
             }
         }
-        if s.paused_until > now && s.scoped_pause.is_none() {
+        if s.paused_until > now && s.scoped_pause.is_none()
+            && (!cfg!(target_os = "linux") || self.dry || linux_pause_active()) {
             self.log(&format!("still paused, {}s left", (s.paused_until - now) / 1000));
             return Ok(false);
         }
         if !self.dry && s.paused_until == 0 && self.dns("status").as_deref() == Ok("STATUS on") {
+            #[cfg(target_os = "linux")]
+            self.dns_health.store(1, Ordering::Relaxed);
             self.save(&s);
             return Ok(false);
         }
@@ -595,10 +635,19 @@ impl Core {
             self.save(&s);
         }
         if s.paused_until > 0 {
-            if now_ms() < s.paused_until && s.scoped_pause.is_none() { return Ok(false); }
+            if now_ms() < s.paused_until && s.scoped_pause.is_none()
+                && (!cfg!(target_os = "linux") || self.dry || linux_pause_active()) { return Ok(false); }
             self.enable_locked(&mut s, "timer ended")?;
             return Ok(true);
         }
+        #[cfg(all(target_os = "linux", not(test)))]
+        if check_dns && !self.dry && self.dns_profile().is_some() {
+            let health = match self.dns("status").as_deref() {
+                Ok("STATUS on") => 1, Ok("STATUS off") => 2, _ => 0,
+            };
+            return Ok(self.dns_health.swap(health, Ordering::Relaxed) != health);
+        }
+        #[cfg(any(windows, test))]
         if check_dns && (self.dry || self.dns_profile().is_some())
             && !matches!(self.dns("status").as_deref(), Ok("STATUS on" | "STATUS offline"))
         {
@@ -621,6 +670,11 @@ impl Core {
         });
     }
 }
+
+#[cfg(target_os = "linux")]
+fn linux_pause_active() -> bool { linux::dns::lease_exists() }
+#[cfg(windows)]
+fn linux_pause_active() -> bool { false }
 
 #[tauri::command(async)]
 fn get_state(core: State<Arc<Core>>) -> View {
@@ -726,8 +780,13 @@ fn history(from: u64, to: u64, core: State<Arc<Core>>, tracker: State<Arc<Tracke
     let mut pauses = read_pauses(&text, active_pause, now);
     drop(s);
     pauses.retain(|p| p.end > from && p.t < to);
-    let mut peeks = focus_browser_host::peek_history::timestamps(&core.dir, from, to);
-    peeks.extend(peek_panel::timestamps(&core.dir, from, to));
+    let peeks = focus_browser_host::peek_history::timestamps(&core.dir, from, to);
+    #[cfg(windows)]
+    let peeks = {
+        let mut peeks = peeks;
+        peeks.extend(peek_panel::timestamps(&core.dir, from, to));
+        peeks
+    };
     let intentions = core.intentions.history(from, to, now);
     let intention_notes = core.intentions.notes(from, to, &intentions);
     let mut grants = pause_history::scoped_grants(&text, now);
@@ -738,8 +797,15 @@ fn history(from: u64, to: u64, core: State<Arc<Core>>, tracker: State<Arc<Tracke
 /// Same as Win+L: agents keep running, screen time stops counting until you unlock.
 #[tauri::command]
 fn lock(core: State<Arc<Core>>) {
-    core.log("locked Windows from the widget");
-    unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() };
+    #[cfg(windows)]
+    {
+        core.log("locked Windows from the widget");
+        unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() };
+    }
+    #[cfg(target_os = "linux")]
+    if !core.dry {
+        overlay::lock(&core.dir);
+    }
 }
 
 /// Lets the UI write to the same log (clicks, errors), so problems are easy to trace.
@@ -830,17 +896,28 @@ fn set_hit(x: f64, y: f64, w: f64, h: f64, core: State<Arc<Core>>) {
 /// otherwise typing would go to whatever app was in front before.
 #[tauri::command]
 fn grab_focus(window: WebviewWindow) {
+    #[cfg(windows)]
     let _ = window.set_focus();
+    #[cfg(target_os = "linux")]
+    let _ = window;
 }
 
 /// After pausing (or Esc), put keyboard focus back where you were, e.g. the browser.
 #[tauri::command]
-fn return_focus(core: State<Arc<Core>>) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
-    let prev = std::mem::take(&mut *core.prev_fg.lock().unwrap());
-    if prev != 0 {
-        let ok = unsafe { SetForegroundWindow(prev as _) } != 0;
-        core.log(&format!("focus back to previous window: {ok}"));
+fn return_focus(core: State<Arc<Core>>, #[allow(unused_variables)] app: AppHandle) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        let prev = std::mem::take(&mut *core.prev_fg.lock().unwrap());
+        if prev != 0 {
+            let ok = unsafe { SetForegroundWindow(prev as _) } != 0;
+            core.log(&format!("focus back to previous window: {ok}"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = core;
+        overlay::dismiss(&app);
     }
 }
 
@@ -856,6 +933,7 @@ fn cursor() -> Option<(f64, f64)> {
     ok.then_some((p.x as f64, p.y as f64))
 }
 
+#[cfg(windows)]
 fn hover_loop(win: WebviewWindow, core: Arc<Core>) {
     let mut inside_before = false;
     let mut last_health = Instant::now();
@@ -905,6 +983,10 @@ fn watchdog_loop(app: AppHandle, core: Arc<Core>, tracker: Arc<Tracker>) {
     loop {
         thread::sleep(Duration::from_secs(1));
         telemetry::DNS_TICK.count(1);
+        #[cfg(target_os = "linux")]
+        if focus_browser_host::peek_history::take_pause_request(&core.dir, now_ms()) {
+            overlay::open_from_peek(&app);
+        }
         intention_commands::tick(
             &app,
             &core,
@@ -969,20 +1051,10 @@ fn load_saved(dir: &std::path::Path) -> std::io::Result<Saved> {
     }
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let dry = args.iter().any(|a| a == "--dry-run");
-    let from_task = args.iter().any(|a| a == "--from-task");
-    let open_panel = args.iter().position(|a| a == "--panel").map(|i| {
-        if args.get(i + 1).is_some_and(|v| v == "week") { "week".to_string() } else { "today".to_string() }
-    });
-
-    let dir = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into()))
-        .join(if dry { "FocusDNS-dry" } else { "FocusDNS" });
-    let _ = fs::create_dir_all(&dir);
-    overlay::install_panic_hook(dir.clone());
+#[cfg(windows)]
+fn windows_builder(dir: &std::path::Path, dry: bool, from_task: bool) -> Option<tauri::Builder<tauri::Wry>> {
     let elevated = is_elevated();
-    overlay::append_log(&dir, &format!(
+    overlay::append_log(dir, &format!(
         "start v{} build={} pid={} dry_run={dry} elevated={} from_task={from_task}",
         env!("CARGO_PKG_VERSION"),
         env!("FOCUS_BUILD_ID"),
@@ -992,24 +1064,24 @@ fn main() {
 
     if !dry && !elevated {
         if from_task {
-            overlay::append_log(&dir, "started by the FocusDNS task but without admin rights; reinstall with scripts/install.ps1");
+            overlay::append_log(dir, "started by the FocusDNS task but without admin rights; reinstall with scripts/install.ps1");
         } else {
             // Double-clicked: let the scheduled task (which has admin rights) start the real one.
-            overlay::append_log(&dir, "not admin, asking the FocusDNS task to start the app instead");
+            overlay::append_log(dir, "not admin, asking the FocusDNS task to start the app instead");
             use std::os::windows::process::CommandExt;
             let _ = Command::new("schtasks").args(["/run", "/tn", "FocusDNS"]).creation_flags(NO_WINDOW).status();
         }
-        return;
+        return None;
     }
 
     let already_running = !dry && overlay::is_single_instance_mutex_held(APP_IDENTIFIER);
     if already_running {
-        overlay::append_log(&dir, &format!(
+        overlay::append_log(dir, &format!(
             "single-instance: another FocusDNS instance is already running (pid={}), handing off and exiting",
             std::process::id()
         ));
     } else {
-        overlay::wait_for_desktop_shell(&dir, SHELL_WAIT_TIMEOUT, SHELL_WAIT_POLL);
+        overlay::wait_for_desktop_shell(dir, SHELL_WAIT_TIMEOUT, SHELL_WAIT_POLL);
     }
 
     // Each copy gets its own WebView2 engine folder. Otherwise the practice copy would
@@ -1017,12 +1089,12 @@ fn main() {
     let webview_dir = dir.join("webview");
     std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_dir);
     if !already_running {
-        overlay::append_log(&dir, &format!("starting tauri runtime (webview_dir={})", webview_dir.display()));
+        overlay::append_log(dir, &format!("starting tauri runtime (webview_dir={})", webview_dir.display()));
     }
 
     let mut builder = tauri::Builder::default();
     if !dry {
-        let log_dir = dir.clone();
+        let log_dir = dir.to_owned();
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, _cwd| {
             overlay::append_log(&log_dir, &format!(
                 "single-instance: second launch detected (args={args:?}), asserting overlay"
@@ -1032,10 +1104,43 @@ fn main() {
             }
         }));
     }
+    Some(builder)
+}
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::umask(0o077);
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let dry = args.iter().any(|a| a == "--dry-run");
+    #[cfg(windows)]
+    let from_task = args.iter().any(|a| a == "--from-task");
+    let open_panel = args.iter().position(|a| a == "--panel").map(|i| {
+        if args.get(i + 1).is_some_and(|v| v == "week") { "week".to_string() } else { "today".to_string() }
+    });
+
+    #[cfg(windows)]
+    let dir = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into()))
+        .join(if dry { "FocusDNS-dry" } else { "FocusDNS" });
+    #[cfg(target_os = "linux")]
+    let dir = linux::profile(dry);
+    let _ = fs::create_dir_all(&dir);
+    overlay::install_panic_hook(dir.clone());
+    #[cfg(windows)]
+    let Some(builder) = windows_builder(&dir, dry, from_task) else { return; };
+    #[cfg(target_os = "linux")]
+    let builder = overlay::builder(dry);
+    #[cfg(target_os = "linux")]
+    let placement = overlay::Request::from_args(&args);
+    #[cfg(target_os = "linux")]
+    let open_panel = open_panel.or_else(|| placement.as_ref().map(|_| "today".into()));
     let setup_dir = dir.clone();
     let run_result = builder
         .manage(StartupPanel(open_panel))
-        .invoke_handler(tauri::generate_handler![focus_state_runtime::habits_feed_lock, streak_runtime::streak_view, streak_runtime::streak_buy_freeze, wallet::wallet_view, wallet::wallet_buy_time, habit_commands::habits_view, habit_commands::habits_change, habit_commands::habits_pause_limit, get_state, pause, resume, rate_pause, set_hit, grab_focus, history, lock, ui_log, return_focus, startup_panel, peek_panel::peek_link, activity_rules_load, activity_rules_save, activity_uncategorized_save, activity_categories_load, activity_icons_load, device_commands::device_nearby, device_commands::device_request_approval, device_commands::device_approval_status, device_commands::device_cancel_approval, device_commands::device_list, device_commands::device_probe, device_commands::device_pair, device_commands::device_refresh, device_commands::device_command, device_commands::device_forget, device_commands::laptop_incoming_approval, device_commands::laptop_approve_pairing, device_commands::laptop_decline_pairing, updater::updater_status, updater::updater_check, updater::updater_install, updater::updater_dismiss, updater::updater_set_token, updater::updater_set_enabled,
+        .invoke_handler(tauri::generate_handler![focus_state_runtime::habits_feed_lock, streak_runtime::streak_view, streak_runtime::streak_buy_freeze, wallet::wallet_view, wallet::wallet_buy_time, habit_commands::habits_view, habit_commands::habits_change, habit_commands::habits_pause_limit, get_state, pause, resume, rate_pause, set_hit, grab_focus, history, lock, ui_log, return_focus, startup_panel, peek_panel::peek_link, activity_rules_load, activity_rules_save, activity_uncategorized_save, activity_categories_load, activity_icons_load, device_commands::device_nearby, device_commands::device_request_approval, device_commands::device_approval_status, device_commands::device_cancel_approval, device_commands::device_list, device_commands::device_probe, device_commands::device_pair, device_commands::device_refresh, device_commands::device_command, device_commands::device_forget, device_commands::laptop_incoming_approval, device_commands::laptop_approve_pairing, device_commands::laptop_decline_pairing,
+            #[cfg(windows)] updater::updater_status, #[cfg(windows)] updater::updater_check, #[cfg(windows)] updater::updater_install, #[cfg(windows)] updater::updater_dismiss, #[cfg(windows)] updater::updater_set_token, #[cfg(windows)] updater::updater_set_enabled,
+            #[cfg(target_os = "linux")] overlay::updater_status, #[cfg(target_os = "linux")] linux::tracking_enabled, #[cfg(target_os = "linux")] linux::set_tracking,
             pause_judge::pause_judge_settings, pause_judge::pause_judge_settings_save, pause_judge::pause_judge_limits_sync,
             pause_judge::judge_pause, pause_judge::begin_pause_hold, pause_judge::cancel_pause_hold, pause_judge::apply_decision,
             emergency_shield::emergency_status, emergency_shield::emergency_recent_blocks,
@@ -1050,10 +1155,15 @@ fn main() {
             setup_core.log("setup: entered");
             let mut initial_state = setup_core.read_state_for_startup()?;
             if !setup_core.dry {
+                #[cfg(windows)]
                 if let Err(error) = setup_core.dns("recover") {
                     setup_core.log(&format!("Could not recover NextDNS configuration: {error}"));
                 }
-                if let Some(config) = focus_browser_host::NextDnsConfig::read(&setup_dir) {
+                #[cfg(windows)]
+                let config = focus_browser_host::NextDnsConfig::read(&setup_dir);
+                #[cfg(target_os = "linux")]
+                let config = focus_browser_host::NextDnsConfig::host_linux();
+                if let Some(config) = config {
                     if initial_state.profile.as_deref().is_none_or(|profile| profile == config.profile) {
                         let _ = setup_core.dns_config.set(config);
                     } else {
@@ -1084,6 +1194,7 @@ fn main() {
                 }
                 thread::sleep(Duration::from_secs(30));
             });
+            #[cfg(windows)]
             updater::cleanup_old_binaries(&setup_core);
             if !setup_core.dry {
                 if let Err(error) = focus_dns::browser_extension::update_installed(&setup_dir) {
@@ -1093,47 +1204,62 @@ fn main() {
             if let Err(error) = judge::Catalog::seed(&setup_dir) {
                 setup_core.log(&error);
             }
+            #[cfg(windows)]
             let updater_state = Arc::new(updater::Updater::open(&setup_dir, setup_core.dry));
             let devices = Arc::new(device_commands::Devices::open(&setup_dir));
             let tracker = Arc::new(Tracker::new(&setup_dir));
-            let laptop_host = Arc::new(device_commands::LaptopHost::start(
+            let laptop_host = Arc::new(if cfg!(target_os = "linux") && dry {
+                device_commands::LaptopHost(Err("Device discovery is disabled in practice mode.".into()))
+            } else { device_commands::LaptopHost::start(
                 &setup_dir,
                 app.handle().clone(),
                 setup_core.clone(),
                 tracker.clone(),
                 devices.clone(),
-            ));
+            ) });
+            #[cfg(windows)]
             app.manage(updater_state.clone());
             app.manage(devices.clone());
             app.manage(tracker.clone());
             app.manage(laptop_host.clone());
 
+            #[cfg(windows)]
             let win = app
                 .get_webview_window("main")
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "main window missing"))?;
+            #[cfg(target_os = "linux")]
+            let win = overlay::webview(app)?;
 
-            let pre = overlay::init_overlay_window(&win, setup_core.dry, &setup_dir)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            setup_core.log(&format!(
-                "setup: overlay initialized pre-show style=0x{:08x} ex=0x{:08x} pos=({},{})",
-                pre.style, pre.ex_style, pre.x, pre.y
-            ));
+            #[cfg(windows)]
+            {
+                let pre = overlay::init_overlay_window(&win, setup_core.dry, &setup_dir)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                setup_core.log(&format!(
+                    "setup: overlay initialized pre-show style=0x{:08x} ex=0x{:08x} pos=({},{})",
+                    pre.style, pre.ex_style, pre.x, pre.y
+                ));
 
-            win.show()?;
+                win.show()?;
 
-            let post = overlay::finalize_overlay_after_show(&win, setup_core.dry, &setup_dir)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-            setup_core.log(&format!(
-                "setup: window shown visible={} minimized={} style=0x{:08x} ex=0x{:08x} pos=({},{})",
-                post.visible, post.minimized, post.style, post.ex_style, post.x, post.y
-            ));
+                let post = overlay::finalize_overlay_after_show(&win, setup_core.dry, &setup_dir)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                setup_core.log(&format!(
+                    "setup: window shown visible={} minimized={} style=0x{:08x} ex=0x{:08x} pos=({},{})",
+                    post.visible, post.minimized, post.style, post.ex_style, post.x, post.y
+                ));
+            }
+            #[cfg(target_os = "linux")]
+            overlay::setup(&win, placement.as_ref())?;
 
             let (a, c, t) = (app.handle().clone(), setup_core.clone(), tracker.clone());
             thread::spawn(move || focus_state_runtime::run(a, c, t));
             setup_core.log("screen time tracking started");
 
-            let (w, c) = (win.clone(), setup_core.clone());
-            thread::spawn(move || hover_loop(w, c));
+            #[cfg(windows)]
+            {
+                let (w, c) = (win.clone(), setup_core.clone());
+                thread::spawn(move || hover_loop(w, c));
+            }
             let (a, c, t) = (app.handle().clone(), setup_core.clone(), tracker.clone());
             thread::spawn(move || watchdog_loop(a, c, t));
             let (a, d, c, t, h) = (
@@ -1148,8 +1274,11 @@ fn main() {
                 let (a, c, t, d) = (app.handle().clone(), setup_core.clone(), tracker, devices);
                 thread::spawn(move || wallet_runtime::run(a, c, t, d));
             }
-            let (a, u, c) = (app.handle().clone(), updater_state.clone(), setup_core.clone());
-            thread::spawn(move || updater::poll_loop(a, u, c));
+            #[cfg(windows)]
+            {
+                let (a, u, c) = (app.handle().clone(), updater_state.clone(), setup_core.clone());
+                thread::spawn(move || updater::poll_loop(a, u, c));
+            }
             setup_core.log("setup: complete");
             Ok(())
         })

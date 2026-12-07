@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nightingalelab.focus",
+  "name": "Focus",
+  "version": "0.1.0",
+  "author": "Nightingale Lab",
+  "description": "Open the Focus dashboard from the Omarchy bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Focus.qml" },
+  "barWidget": { "displayName": "Focus", "category": "Productivity", "defaultSection": "right", "allowMultiple": false }
+}

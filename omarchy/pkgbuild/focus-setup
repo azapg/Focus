@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+if [[ $EUID == 0 ]]; then
+    printf '%s\n' 'Run focus-setup from your Omarchy session as your desktop user.' >&2
+    exit 1
+fi
+id=nightingalelab.focus
+source=/usr/share/focus/bar
+target=$HOME/.config/omarchy/plugins/$id
+if [[ -e $target || -L $target ]]; then
+    if [[ $(readlink "$target" || true) != "$source" ]]; then
+        printf 'A Focus plugin already exists at %s. Move it before installing the packaged widget.\n' "$target" >&2
+        exit 1
+    fi
+else
+    mkdir -p -- "${target%/*}"
+    ln -s -- "$source" "$target"
+fi
+omarchy-shell shell rescanPlugins
+omarchy bar put "$id" --section right
