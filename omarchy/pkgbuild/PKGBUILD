@@ -7,6 +7,8 @@ url="https://github.com/azapg/Focus"
 depends=('qt6-base' 'wayland' 'gtk3' 'gtk-layer-shell' 'webkit2gtk-4.1' 'systemd' 'polkit' 'libsecret' 'libnotify' 'curl' 'jq')
 makedepends=('cargo' 'npm' 'wayland-protocols')
 optdepends=('nextdns: use timed pauses with an activated NextDNS host service')
+# Cargo sets Rust LTO. Keep GCC LTO out of ring's C objects for rust-lld.
+options=('!lto')
 _repo="$(cd "$startdir/../.." && pwd)"
 
 build() {
