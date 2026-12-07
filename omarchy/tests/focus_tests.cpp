@@ -1,4 +1,3 @@
-#include "appearance.h"
 #include "focus.h"
 
 #include <QDir>
@@ -45,11 +44,9 @@ private slots:
         QTest::failOnWarning(QRegularExpression("qrc:/"));
         QTemporaryDir directory;
         Focus focus(directory.path(), true);
-        Appearance appearance(true);
-        QQuickStyle::setStyle("Material");
+        QQuickStyle::setStyle("Basic");
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("focusState", &focus);
-        engine.rootContext()->setContextProperty("appearance", &appearance);
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
@@ -65,7 +62,7 @@ private slots:
             QVERIFY(control->isVisible());
             const auto center = QPointF(control->width(), control->height()) / 2;
             const auto point = control->mapToScene(center).toPoint();
-            QVERIFY(window->geometry().size().width() > point.x());
+            QVERIFY(QRect(QPoint(), window->size()).contains(point));
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
         };
         const QString output = qEnvironmentVariable("FOCUS_CAPTURE_DIR");
@@ -80,20 +77,28 @@ private slots:
         };
 
         auto *intent = item("intentionTitle");
-        auto *total = item("screenTimeTotal");
-        QTRY_VERIFY(total->mapToScene({}).x() > intent->mapToScene({}).x());
+        auto *activity = item("screenTimeCard");
+        auto *dns = item("dnsStatus");
+        QCOMPARE(window->color(), QColor("#000000"));
+        QTRY_VERIFY(dns->mapToScene({}).x() > activity->mapToScene({}).x());
+        QTRY_VERIFY(qAbs(dns->mapToScene({}).y() - activity->mapToScene({}).y()) < 55);
         capture("wide");
 
         window->resize(360, 680);
-        QTRY_VERIFY(total->mapToScene({}).y() > intent->mapToScene({}).y());
+        QTRY_VERIFY(dns->mapToScene({}).y() > activity->mapToScene({}).y() + activity->height());
         capture("compact");
 
         click(item("weekTab"));
         QTRY_VERIFY(!intent->isVisible());
-        QCOMPARE(total->property("text").toString(), "6h 33m");
+        QCOMPARE(item("weekTotal")->property("text").toString(), "6h 33m total");
         capture("week");
         click(item("todayTab"));
         QTRY_VERIFY(intent->isVisible());
+        click(item("weekTab"));
+        QTRY_VERIFY(!intent->isVisible());
+        click(item("dockDns"));
+        QTRY_VERIFY(intent->isVisible());
+        QTRY_VERIFY(dns->mapToScene({}).y() < window->height() - 60);
 
         QCOMPARE(focus.dnsState(), "protected");
         focus.pauseDns(5, {});
@@ -125,9 +130,17 @@ private slots:
         auto *input = item("intentionInput");
         QTRY_VERIFY(input->hasActiveFocus());
         input->setProperty("text", "Revise the guide");
-        click(item("startIntention"));
-        QCOMPARE(focus.intention().value("title").toString(), "Revise the guide");
+        auto *start = item("startIntention");
+        QTRY_VERIFY(start->isEnabled());
+        QTRY_VERIFY(start->mapToScene({}).y() > input->mapToScene({}).y() + input->height());
+        click(start);
+        QTRY_COMPARE(focus.intention().value("title").toString(), "Revise the guide");
         QVERIFY(QDir(directory.path()).isEmpty());
+
+        window->resize(250, 550);
+        auto *dockDns = item("dockDns");
+        QTRY_VERIFY(dockDns->mapToScene({}).x() + dockDns->width() <= window->width());
+        capture("minimum");
     }
 };
 

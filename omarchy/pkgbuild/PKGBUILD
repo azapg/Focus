@@ -1,6 +1,6 @@
 pkgname=focus-omarchy
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Focus intentions, screen time and NextDNS controls for Omarchy"
 arch=('x86_64' 'aarch64')
 url="https://github.com/azapg/Focus"

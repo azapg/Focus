@@ -1,4 +1,3 @@
-#include "appearance.h"
 #include "focus.h"
 
 #include <QCommandLineParser>
@@ -24,7 +23,7 @@ int main(int argc, char *argv[])
     app.setDesktopFileName("focus");
     app.setQuitOnLastWindowClosed(false);
     app.setWindowIcon(QIcon(":/icon.svg"));
-    QQuickStyle::setStyle("Material");
+    QQuickStyle::setStyle("Basic");
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Focus for Omarchy");
@@ -71,10 +70,8 @@ int main(int argc, char *argv[])
 
     const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     Focus focus(directory, demo);
-    Appearance appearance(demo);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("focusState", &focus);
-    engine.rootContext()->setContextProperty("appearance", &appearance);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

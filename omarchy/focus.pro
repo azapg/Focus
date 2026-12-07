@@ -5,8 +5,8 @@ TEMPLATE = app
 
 CONFIG += link_pkgconfig
 PKGCONFIG += wayland-client
-HEADERS += src/focus.h src/session.h src/appearance.h
-SOURCES += src/main.cpp src/focus.cpp src/session.cpp src/appearance.cpp
+HEADERS += src/focus.h src/session.h
+SOURCES += src/main.cpp src/focus.cpp src/session.cpp
 RESOURCES += src/resources.qrc
 
 PROTOCOLS = $$PWD/protocols/hyprland-lock-notify-v1.xml \

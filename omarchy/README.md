@@ -2,7 +2,9 @@
 
 ![Focus tiled beside a fictional draft editor](screenshots/tiled.png)
 
-Open **Focus** from the Omarchy app launcher. Hyprland gives it a regular tile on the current workspace. Today puts your intention and DNS controls first in a narrow split. At 700 logical pixels, [Screen time moves beside them](screenshots/wide.png). Week shows the last seven days in the same window.
+Open **Focus** from the Omarchy app launcher. Hyprland gives it a regular tile on the current workspace. Focus keeps its pure-black OLED canvas, dock, and Today and Week dashboard even if the desktop uses a light theme.
+
+In a narrow split, the Screen time and Pauses cards stack below Intentions. At 700 logical pixels, [the two cards sit side by side](screenshots/wide.png). Select **DNS** in the dock to jump straight to Pauses.
 
 Closing the window frees the tile. Focus keeps an active intention and any enabled tracking running in the background. Open Focus again to bring the window back. Use **Quit Focus** in the menu to stop the background process.
 
@@ -12,7 +14,7 @@ From the repository root on Omarchy, with `base-devel`, `qt6-base`, `qt6-declara
 
 ```sh
 omarchy/bin/package
-sudo pacman -U build/omarchy/focus-omarchy-0.1.0-1-$(uname -m).pkg.tar.zst
+sudo pacman -U build/omarchy/focus-omarchy-0.1.0-2-$(uname -m).pkg.tar.zst
 ```
 
 For a local build, run `omarchy/bin/build`. Run `build/omarchy/focus --demo` to try intentions, activity and DNS pauses with fictional data. Demo mode keeps its data in memory and skips system services.

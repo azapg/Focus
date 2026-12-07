@@ -2,6 +2,10 @@
   <qresource prefix="/">
     <file>Main.qml</file>
     <file>ActionButton.qml</file>
+    <file>FocusCard.qml</file>
+    <file>FocusField.qml</file>
+    <file>ScreenSummary.qml</file>
+    <file>Week.qml</file>
     <file>Intention.qml</file>
     <file>Protection.qml</file>
     <file>Activity.qml</file>

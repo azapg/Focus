@@ -72,6 +72,12 @@ Focus::Focus(const QString &dataDirectory, bool demo, QObject *parent)
         state["tracking"] = true;
         state["active"] = QJsonObject{{"title", "Draft the onboarding guide"}, {"doneWhen", "the first draft is sent"},
                                       {"start", start}, {"end", start + 45 * 60000}};
+        state["intentions"] = QJsonArray{
+            QJsonObject{{"title", "Review the support checklist"}, {"doneWhen", "the open questions are listed"},
+                        {"start", start - 50 * 60000}, {"finished", start - 28 * 60000}, {"outcome", "done"}},
+            QJsonObject{{"title", "Outline the welcome email"}, {"doneWhen", "the outline is shared"},
+                        {"start", start - 25 * 60000}, {"finished", start - 9 * 60000}, {"outcome", "done"}}
+        };
         activity = {{"Code", 52 * 60000}, {"Chromium", 21 * 60000}, {"Terminal", 14 * 60000}};
     } else {
         bool ok = false;
